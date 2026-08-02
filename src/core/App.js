@@ -173,8 +173,11 @@ class App {
         });
 
         this.eventBus.on('ANCHOR_CREATED', async ({ tagId, anchor }) => {
-            console.log(`App: Anchor created — attaching 3D model & formula labels to Tag ID ${tagId}`);
-            this._attachShapeToAnchor(tagId, anchor);
+            console.log(`App: Anchor created — Tag ID ${tagId}`);
+            const currentLesson = this.lessonManager?.getCurrentLesson();
+            if (!currentLesson || !currentLesson.active) {
+                this._attachShapeToAnchor(tagId, anchor);
+            }
         });
 
         this.eventBus.on('ANCHOR_REMOVED', ({ tagId }) => {
