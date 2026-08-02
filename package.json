@@ -1,0 +1,31 @@
+{
+  "name": "ar-educational-platform",
+  "version": "1.0.0",
+  "description": "A production-quality browser-based Augmented Reality educational platform for schools using AprilTags and Three.js.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "eslint src --ext .js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "ar",
+    "webxr",
+    "three.js",
+    "education",
+    "apriltag"
+  ],
+  "author": "Manus AI",
+  "license": "MIT",
+  "dependencies": {
+    "@tweenjs/tween.js": "^23.0.0",
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "apriltag": "^2.0.3",
+    "vite": "^5.0.0",
+    "vite-plugin-wasm": "^3.3.0"
+  }
+}
