@@ -5,7 +5,7 @@ const defaultLessonConfig = {
     title: "Algebraic Identities: (a+b)² & (a+b)³",
     category: "Algebra & Geometry",
     description: "AR 3D tile and block visualizer proving algebraic identities (a+b)² = a² + 2ab + b² and (a+b)³ = a³ + 3a²b + 3ab² + b³ using physical kit blocks.",
-    supportedMarkerIds: [1, 2, 3, 4, 5, -1],
+    supportedMarkerIds: [1, -1],
     defaultDimensions: { a: 3, b: 2 }
 };
 
@@ -48,14 +48,6 @@ export class Lesson {
                 await this._attachToAnchor(record.tagId, record.anchor);
             }
         }
-
-        if (this._activeAnchors.size === 0 && this._context?.scene) {
-            const fallbackGroup = new THREE.Group();
-            fallbackGroup.name = 'algebraic-fallback-anchor';
-            fallbackGroup.position.set(0, 0, -0.3);
-            this._context.scene.add(fallbackGroup);
-            this._attachToAnchor(-1, fallbackGroup);
-        }
     }
 
     async deactivate() {
@@ -65,12 +57,6 @@ export class Lesson {
         this._unmountUI();
         this._unsubscribeEvents();
         this._detachFromAllAnchors();
-
-        const fallback = this._context?.scene?.getObjectByName('algebraic-fallback-anchor');
-        if (fallback) {
-            this._context.scene.remove(fallback);
-            this._disposeObject(fallback);
-        }
 
         this._active = false;
     }
@@ -348,7 +334,7 @@ export class Lesson {
         this._listeners = [];
     }
 
-    _isSupportedTag(tagId) { return [1, 2, 3, 4, 5, -1].includes(Number(tagId)); }
+    _isSupportedTag(tagId) { return [1, -1].includes(Number(tagId)); }
 
     _disposeObject(obj) {
         if (!obj) return;

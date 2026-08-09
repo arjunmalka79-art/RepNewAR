@@ -1,31 +1,31 @@
-/**
- * MarkerGenerator.js - Printable AprilTag Generator
- * 
- * Responsibility:
- * - Generates high-contrast, printable AprilTag images.
- * - Provides downloadable formats (PNG/PDF) with precise physical dimensions.
- */
+import { AprilTag36h11Generator } from './AprilTag36h11Generator.js';
 
 export class MarkerGenerator {
     /**
-     * Generates a marker image.
+     * Generates a marker SVG.
      * @param {number} tagId - The unique ID for the tag.
-     * @param {string} family - The AprilTag family (e.g., 'tag36h11').
-     * @param {number} sizeCm - The physical size of the printed marker in cm.
-     * @returns {Promise<string>} A data URL for the generated image.
+     * @returns {string} SVG string for the requested AprilTag 36h11 marker.
      */
-    async generate(tagId, family, sizeCm) {
-        console.log(`MarkerGenerator: Generating tag ${tagId} from family ${family}.`);
-        // TODO: Generate the tag image using the official AprilTag library
-        return '';
+    generateSvg(tagId) {
+        return AprilTag36h11Generator.generateSvg(tagId);
     }
 
     /**
-     * Triggers a download of the generated marker.
-     * @param {string} dataUrl - The data URL of the image.
-     * @param {string} filename - The desired filename.
+     * Triggers a download of the generated SVG marker.
+     * @param {number} tagId - The tag ID.
+     * @param {string} name - Optional shape name for filename.
      */
-    download(dataUrl, filename) {
-        // TODO: Create a temporary <a> tag and trigger download
+    download(tagId, name = 'Marker') {
+        const svg = AprilTag36h11Generator.generateSvg(tagId);
+        if (!svg) return;
+        const blob = new Blob([svg], { type: 'image/svg+xml' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `AprilTag_36h11_${tagId}_${name}.svg`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
     }
 }

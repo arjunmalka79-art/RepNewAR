@@ -1,0 +1,11 @@
+{
+  "id": "tetrahedron",
+  "title": "3D Regular Tetrahedron Geometry, Volume & Surface Area",
+  "description": "Interactive AR lesson demonstrating regular 3D tetrahedron properties, 4 equilateral triangular faces, volume (V = a³ / (6√2)), and surface area (SA = √3 a²).",
+  "supportedMarkerIds": [0, 42, 99],
+  "defaultDimensions": {
+    "length": 0.1,
+    "unit": "cm",
+    "scaleFactor": 100
+  }
+}

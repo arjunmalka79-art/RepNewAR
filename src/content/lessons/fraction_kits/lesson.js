@@ -5,7 +5,7 @@ const defaultLessonConfig = {
     title: "Fraction Kits & Circle Cutouts",
     category: "Fractions & Decimals",
     description: "Interactive AR visualization of NCERT physical fraction discs, equivalent fractions (1/2 = 2/4 = 3/6), sector angles, and fraction addition.",
-    supportedMarkerIds: [1, 2, 3, 4, 5, -1],
+    supportedMarkerIds: [2, 5, -1],
     defaultDimensions: { radius: 0.08 }
 };
 
@@ -47,14 +47,6 @@ export class Lesson {
                 await this._attachToAnchor(record.tagId, record.anchor);
             }
         }
-
-        if (this._activeAnchors.size === 0 && this._context?.scene) {
-            const fallbackGroup = new THREE.Group();
-            fallbackGroup.name = 'fractions-fallback-anchor';
-            fallbackGroup.position.set(0, 0, -0.3);
-            this._context.scene.add(fallbackGroup);
-            this._attachToAnchor(-1, fallbackGroup);
-        }
     }
 
     async deactivate() {
@@ -64,12 +56,6 @@ export class Lesson {
         this._unmountUI();
         this._unsubscribeEvents();
         this._detachFromAllAnchors();
-
-        const fallback = this._context?.scene?.getObjectByName('fractions-fallback-anchor');
-        if (fallback) {
-            this._context.scene.remove(fallback);
-            this._disposeObject(fallback);
-        }
 
         this._active = false;
     }
@@ -360,7 +346,7 @@ export class Lesson {
         this._listeners = [];
     }
 
-    _isSupportedTag(tagId) { return [1, 2, 3, 4, 5, -1].includes(Number(tagId)); }
+    _isSupportedTag(tagId) { return [2, 5, -1].includes(Number(tagId)); }
 
     _disposeObject(obj) {
         if (!obj) return;

@@ -172,6 +172,7 @@ export class SceneManager {
 
         // ── Scene ──
         this._scene = new THREE.Scene();
+        console.log('[STAGE: Scene Creation] THREE.Scene created.');
 
         // ── PerspectiveCamera ──
         // Dimensions will be set in resize() once the container is measured.
@@ -182,6 +183,7 @@ export class SceneManager {
             cameraOpts.far,
         );
         this._camera.position.set(0, 0, 0);
+        console.log('[STAGE: Camera Creation] THREE.PerspectiveCamera created.');
 
         // ── WebGLRenderer ──
         this._renderer = new THREE.WebGLRenderer({
@@ -189,6 +191,7 @@ export class SceneManager {
             antialias:         rendererOpts.antialias,
             powerPreference:   rendererOpts.powerPreference,
         });
+        console.log('[STAGE: Renderer Creation] THREE.WebGLRenderer created.');
 
         // Ensure the renderer context is configured for transparent output.
         this._renderer.setClearColor(0x000000, 0); // fully transparent
@@ -366,6 +369,10 @@ export class SceneManager {
         console.log('SceneManager: Disposed.');
     }
 
+    getCamera() { return this._camera; }
+    getScene() { return this._scene; }
+    getRenderer() { return this._renderer; }
+
     // ------------------------------------------------------------------ //
     //  Private — Render Loop
     // ------------------------------------------------------------------ //
@@ -389,8 +396,15 @@ export class SceneManager {
             this._lastTime = now;
             this._frameCount++;
 
+            if (this._frameCount <= 5 || this._frameCount % 120 === 0) {
+                console.log(`[STAGE: Animation Loop] Frame ${this._frameCount} active (dt=${deltaTime.toFixed(2)}ms)`);
+            }
+
             // Render the scene.
             if (this._scene && this._camera && this._renderer) {
+                if (this._frameCount <= 5 || this._frameCount % 120 === 0) {
+                    console.log(`[STAGE: Render] renderer.render(scene, camera) executed for frame ${this._frameCount}`);
+                }
                 this._renderer.render(this._scene, this._camera);
             }
 

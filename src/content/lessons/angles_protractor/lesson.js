@@ -5,7 +5,7 @@ const defaultLessonConfig = {
     title: "Angles & Protractor Tool",
     category: "Geometry & Measurement",
     description: "AR protractor tool demonstrating angle measurement (0°-360°), angle types (Acute, Right, Obtuse, Reflex), and Complementary / Supplementary angle pairs.",
-    supportedMarkerIds: [1, 2, 3, 4, 5, -1],
+    supportedMarkerIds: [0, -1],
     defaultDimensions: { radius: 0.1 }
 };
 
@@ -46,14 +46,6 @@ export class Lesson {
                 await this._attachToAnchor(record.tagId, record.anchor);
             }
         }
-
-        if (this._activeAnchors.size === 0 && this._context?.scene) {
-            const fallbackGroup = new THREE.Group();
-            fallbackGroup.name = 'angles-fallback-anchor';
-            fallbackGroup.position.set(0, 0, -0.3);
-            this._context.scene.add(fallbackGroup);
-            this._attachToAnchor(-1, fallbackGroup);
-        }
     }
 
     async deactivate() {
@@ -63,12 +55,6 @@ export class Lesson {
         this._unmountUI();
         this._unsubscribeEvents();
         this._detachFromAllAnchors();
-
-        const fallback = this._context?.scene?.getObjectByName('angles-fallback-anchor');
-        if (fallback) {
-            this._context.scene.remove(fallback);
-            this._disposeObject(fallback);
-        }
 
         this._active = false;
     }
@@ -341,7 +327,7 @@ export class Lesson {
         this._listeners = [];
     }
 
-    _isSupportedTag(tagId) { return [1, 2, 3, 4, 5, -1].includes(Number(tagId)); }
+    _isSupportedTag(tagId) { return [0, -1].includes(Number(tagId)); }
 
     _disposeObject(obj) {
         if (!obj) return;

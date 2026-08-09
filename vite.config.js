@@ -14,9 +14,10 @@ export default defineConfig({
     target: 'esnext', // Target modern browsers
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
-          vendor: ['@tweenjs/tween.js']
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) {
+            return 'three';
+          }
         }
       }
     }

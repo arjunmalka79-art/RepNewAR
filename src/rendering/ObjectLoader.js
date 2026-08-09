@@ -86,40 +86,96 @@ export class ObjectLoader {
             return clone;
         }
 
-        this._emit('MODEL_LOADING', { url, loaded: 0, total: 0, progress: 0 });
+        // Resolve relative paths safely against window.location.href
+        let resolvedUrl = url;
+        try {
+            if (!url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('blob:') && !url.startsWith('data:')) {
+                // Strip leading ./ or / to resolve relative to current page base
+                const cleanPath = url.replace(/^(\.\/|\/)/, '');
+                resolvedUrl = new URL(cleanPath, window.location.href).href;
+            }
+        } catch (e) {
+            resolvedUrl = url;
+        }
 
-        const fetchPromise = new Promise((resolve, reject) => {
-            this._gltfLoader.load(
-                url,
-                (gltf) => {
-                    const masterScene = gltf.scene || (gltf.scenes && gltf.scenes[0]);
-                    if (!masterScene) {
-                        const err = new Error(`ObjectLoader: GLTF asset at "${url}" contains no root scene.`);
+        console.log(`[STAGE: GLTF Loading Start] Initiating GLTF load for URL: "${url}" (resolved: "${resolvedUrl}")`);
+
+        const fetchPromise = new Promise(async (resolve, reject) => {
+            let arrayBuffer;
+            try {
+                const response = await fetch(resolvedUrl);
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status} ${response.statusText} requesting 3D model from "${resolvedUrl}".`);
+                }
+
+                const contentType = response.headers.get('content-type') || '';
+                if (contentType.includes('text/html')) {
+                    throw new Error(`Server returned HTML (Content-Type: "${contentType}") for 3D model "${resolvedUrl}". Likely invalid asset path or SPA routing fallback.`);
+                }
+
+                arrayBuffer = await response.arrayBuffer();
+                if (!arrayBuffer || arrayBuffer.byteLength < 4) {
+                    throw new Error(`Empty or truncated 3D model file from "${resolvedUrl}" (${arrayBuffer ? arrayBuffer.byteLength : 0} bytes).`);
+                }
+
+                // Check magic header bytes: 0x676c5446 ('glTF') for GLB or '{' for GLTF JSON
+                const dataView = new DataView(arrayBuffer);
+                const magic = dataView.getUint32(0, false);
+                const isGlb = (magic === 0x676c5446);
+                const firstByte = dataView.getUint8(0);
+                const isGltfJson = (firstByte === 0x7b); // '{' ASCII
+
+                if (!isGlb && !isGltfJson) {
+                    const snippet = new TextDecoder('utf-8').decode(arrayBuffer.slice(0, 100));
+                    if (snippet.includes('<!DOCTYPE') || snippet.includes('<html') || snippet.includes('<!doctype')) {
+                        throw new Error(`Received HTML document instead of binary GLB model for "${resolvedUrl}". SPA fallback served index.html.`);
+                    }
+                }
+            } catch (fetchErr) {
+                console.error(`[STAGE: GLTF Loading Error] Pre-flight fetch validation failed for URL: "${url}" (resolved: "${resolvedUrl}")`, fetchErr);
+                this._pending.delete(url);
+                const err = fetchErr instanceof Error ? fetchErr : new Error(String(fetchErr));
+                this._emit('MODEL_LOAD_ERROR', { url, error: err });
+                reject(err);
+                return;
+            }
+
+            // Parse validated ArrayBuffer via GLTFLoader
+            try {
+                this._gltfLoader.parse(
+                    arrayBuffer,
+                    resolvedUrl,
+                    (gltf) => {
+                        console.log(`[STAGE: GLTF Loading Success] GLTF model loaded successfully from URL: "${url}" (resolved: "${resolvedUrl}")`, gltf);
+                        const masterScene = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+                        if (!masterScene) {
+                            const err = new Error(`ObjectLoader: GLTF asset at "${url}" contains no root scene.`);
+                            this._pending.delete(url);
+                            this._emit('MODEL_LOAD_ERROR', { url, error: err });
+                            reject(err);
+                            return;
+                        }
+
+                        this._cache.set(url, masterScene);
                         this._pending.delete(url);
+                        resolve(masterScene);
+                    },
+                    (error) => {
+                        console.error(`[STAGE: GLTF Loading Error] Failed to parse GLTF model from URL: "${url}"`, error);
+                        this._pending.delete(url);
+                        const err = error instanceof Error
+                            ? error
+                            : new Error(`Failed to parse model from "${url}": ${error?.message || error}`);
                         this._emit('MODEL_LOAD_ERROR', { url, error: err });
                         reject(err);
-                        return;
                     }
-
-                    this._cache.set(url, masterScene);
-                    this._pending.delete(url);
-                    resolve(masterScene);
-                },
-                (xhr) => {
-                    const loaded = xhr?.loaded || 0;
-                    const total = xhr?.total || 0;
-                    const progress = total > 0 ? loaded / total : 0;
-                    this._emit('MODEL_LOADING', { url, loaded, total, progress });
-                },
-                (error) => {
-                    this._pending.delete(url);
-                    const err = error instanceof Error
-                        ? error
-                        : new Error(`Failed to load model from "${url}": ${error?.message || error}`);
-                    this._emit('MODEL_LOAD_ERROR', { url, error: err });
-                    reject(err);
-                }
-            );
+                );
+            } catch (parseErr) {
+                this._pending.delete(url);
+                const err = parseErr instanceof Error ? parseErr : new Error(String(parseErr));
+                this._emit('MODEL_LOAD_ERROR', { url, error: err });
+                reject(err);
+            }
         });
 
         this._pending.set(url, fetchPromise);

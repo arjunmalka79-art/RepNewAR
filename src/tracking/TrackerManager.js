@@ -422,8 +422,13 @@ export class TrackerManager {
         }
 
         this._diagCounter++;
-        if (this._diagCounter % 60 === 0) {
-            console.log('[DIAG] TrackerManager: RECEIVED POSE_FILTERED for tag #' + data.tagId + ' (event #' + this._diagCounter + ')');
+        if (data.tagId === 10) {
+            console.log('[TRACKER]', {
+                tagId: 10,
+                state: this._objects.get(10)?.state || 'NEW',
+                isRegistered: this._objects.has(10),
+                event: this._objects.has(10) ? 'OBJECT_UPDATED' : 'OBJECT_ADDED',
+            });
         }
 
         const { tagId, pose, confidence, isInverted } = data;

@@ -1,11 +1,15 @@
 import * as THREE from 'three';
+import { ShapeNetFactory } from '../../../rendering/ShapeNetFactory.js';
+import { UnfoldableMeshController } from '../../../rendering/UnfoldableMeshController.js';
+import { CubeNetConfig } from '../../../rendering/PolyhedronNetData.js';
+import { FixedFormulaHUD } from '../../../ui/FixedFormulaHUD.js';
 
 const defaultLessonConfig = {
     id: "net_folding",
     title: "3D Net Folding & Unfolding (NCERT Activity)",
     category: "3D Geometry",
-    description: "Interactive AR visualization demonstrating how 2D flat cardboard nets fold into 3D solids (Cube, Cuboid, Pyramids, Cylinder) with Euler's Formula (F + V - E = 2).",
-    supportedMarkerIds: [1, 2, 3, 4, 5, 0, 42, -1],
+    description: "Interactive AR visualization demonstrating how 2D flat cardboard nets fold into 3D solids (Tetrahedron, Cube, Cuboid, Pyramids, Prism, Cylinder, Cone) with Euler's Formula (F + V - E = 2).",
+    supportedMarkerIds: [0, 1, 3, 4, 5, 6, 7, 8, 10, 11, 42, 99, -1],
     defaultDimensions: { size: 0.08 }
 };
 
@@ -16,19 +20,20 @@ export class Lesson {
         this._config = defaultLessonConfig;
 
         this._activeAnchors = new Map();
-        this._currentShape = 'cube';
-        this._foldProgress = 0.5; // 0 = Flat Net, 1 = Folded 3D Solid
-        this._autoAnimate = true;
+        this._activeControllers = new Map(); // tagId -> NetController
+        this._userSelectedShape = null; // Override shape if user picks from dropdown
+        this._foldProgress = 0.0; // 0.0 = Flat Net (0%), 1.0 = Folded 3D Solid (100%)
+        this._autoAnimate = false;
         this._animTime = 0;
 
         this._uiCardEl = null;
+        this._formulaHUD = new FixedFormulaHUD();
         this._listeners = [];
-        this._hingeReferences = new Map(); // tagId -> array of hinge groups
     }
 
     async initialize(context) {
         this._context = context;
-        console.log('NetFoldingLesson: Initialized.');
+        console.log('NetFoldingLesson: Initialized with engine context.');
     }
 
     getMetadata() {
@@ -41,6 +46,18 @@ export class Lesson {
         console.log('NetFoldingLesson: Activating...');
 
         this._mountUI();
+        this._formulaHUD.mount((shapeName, dims) => {
+            let scaleVal = 1.5;
+            if (dims.a) scaleVal = (dims.a / 10) * 1.5;
+            else if (dims.r) scaleVal = (dims.r / 5) * 1.5;
+            else if (dims.L) scaleVal = (dims.L / 10) * 1.5;
+            
+            for (const anchor of this._activeAnchors.values()) {
+                const netMesh = anchor.getObjectByName(`net-assembly-${anchor.tagId || ''}`) || anchor.children[0];
+                if (netMesh) netMesh.scale.setScalar(Math.max(0.4, Math.min(4.0, scaleVal)));
+            }
+        });
+
         this._subscribeEvents();
 
         // Attach to existing camera anchors
@@ -50,34 +67,16 @@ export class Lesson {
                 await this._attachToAnchor(record.tagId, record.anchor);
             }
         }
-
-        // If no AR tag is detected yet, create a 3D fallback anchor directly in front of camera
-        if (this._activeAnchors.size === 0 && this._context?.scene) {
-            let fallbackGroup = this._context.scene.getObjectByName('net-folding-fallback-anchor');
-            if (!fallbackGroup) {
-                fallbackGroup = new THREE.Group();
-                fallbackGroup.name = 'net-folding-fallback-anchor';
-                fallbackGroup.position.set(0, -0.02, -0.35);
-                fallbackGroup.rotation.x = 0.2; // Slight tilt for 3D visibility
-                this._context.scene.add(fallbackGroup);
-            }
-            await this._attachToAnchor(-1, fallbackGroup);
-        }
     }
 
     async deactivate() {
         if (!this._active) return;
         console.log('NetFoldingLesson: Deactivating...');
 
+        this._formulaHUD.unmount();
         this._unmountUI();
         this._unsubscribeEvents();
         this._detachFromAllAnchors();
-
-        const fallback = this._context?.scene?.getObjectByName('net-folding-fallback-anchor');
-        if (fallback) {
-            this._context.scene.remove(fallback);
-            this._disposeObject(fallback);
-        }
 
         this._active = false;
     }
@@ -90,207 +89,67 @@ export class Lesson {
     }
 
     // ------------------------------------------------------------------ //
-    //  3D Hinged Net Construction (Cube, Cuboid, Pyramid, Cylinder)
+    //  3D Net Construction via ShapeNetFactory
     // ------------------------------------------------------------------ //
 
-    _buildNetMesh(tagId, shape) {
-        const group = new THREE.Group();
+    _getShapeForTag(tagId) {
+        if (this._userSelectedShape) return this._userSelectedShape;
+        const id = Number(tagId);
+        switch (id) {
+            case 0:
+            case 42:
+            case 99: return 'tetrahedron';
+            case 1:
+            case -1: return 'cube';
+            case 2: return 'sphere';
+            case 3: return 'cylinder';
+            case 4: return 'cone';
+            case 5: return 'pyramid';
+            case 6: return 'octahedron';
+            case 7: return 'dodecahedron';
+            case 8: return 'icosahedron';
+            case 10: return 'cuboid';
+            case 11: return 'prism';
+            default: return 'tetrahedron';
+        }
+    }
+
+    _mapShapeToId(shapeName) {
+        switch (shapeName) {
+            case 'tetrahedron': return 0;
+            case 'cube': return 1;
+            case 'sphere': return 2;
+            case 'cylinder': return 3;
+            case 'cone': return 4;
+            case 'pyramid':
+            case 'square-pyramid': return 5;
+            case 'octahedron': return 6;
+            case 'dodecahedron': return 7;
+            case 'icosahedron': return 8;
+            case 'cuboid': return 10;
+            case 'prism':
+            case 'triangular-prism': return 11;
+            default: return 0;
+        }
+    }
+
+    _buildNetMesh(tagId, shapeName) {
+        const shapeId = this._mapShapeToId(shapeName);
+        let controller = null;
+        if (shapeName === 'cube' || shapeId === 1) {
+            controller = new UnfoldableMeshController(CubeNetConfig);
+        } else {
+            controller = ShapeNetFactory.createNetController(shapeId, 0.08);
+        }
+
+        // progress = 0.0 -> 0% Fold (Flat Net); progress = 1.0 -> 100% Fold (Closed 3D Solid)
+        controller.setFoldProgress(this._foldProgress);
+        this._activeControllers.set(tagId, controller);
+
+        const group = controller.getGroup();
         group.name = `net-assembly-${tagId}`;
 
-        const size = 0.07;
-        const mat = new THREE.MeshStandardMaterial({
-            color: 0x3b82f6,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.88,
-            roughness: 0.25,
-            metalness: 0.15
-        });
-        mat.renderOrder = 1;
-
-        const edgeMat = new THREE.LineBasicMaterial({ color: 0x00ffff, linewidth: 3 });
-        edgeMat.depthWrite = false;
-        edgeMat.renderOrder = 2;
-
-        const hinges = [];
-
-        if (shape === 'pyramid') {
-            // Square Base
-            const baseGeo = new THREE.PlaneGeometry(size, size);
-            const baseMesh = new THREE.Mesh(baseGeo, mat);
-            baseMesh.rotation.x = -Math.PI / 2;
-            group.add(baseMesh);
-            baseMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeMat));
-
-            const triHeight = size * 1.1;
-            const triGeo = new THREE.ConeGeometry(size / Math.sqrt(2), triHeight, 3);
-            triGeo.rotateX(-Math.PI / 2);
-
-            const maxAngle = Math.atan(triHeight / (size / 2)) * 0.95;
-
-            for (let i = 0; i < 4; i++) {
-                const sideHinge = new THREE.Group();
-                const angle = (i * Math.PI) / 2;
-                sideHinge.rotation.y = angle;
-                sideHinge.position.set(
-                    (size / 2) * Math.sin(angle),
-                    0,
-                    (size / 2) * Math.cos(angle)
-                );
-
-                const triMesh = new THREE.Mesh(triGeo, mat);
-                triMesh.position.set(0, 0, triHeight / 2);
-                sideHinge.add(triMesh);
-                triMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(triGeo), edgeMat));
-                group.add(sideHinge);
-
-                hinges.push({ group: sideHinge, axis: 'x', dir: 1, maxAngle: maxAngle });
-            }
-        } else {
-            // Cube / Cuboid Net
-            const baseGeo = new THREE.PlaneGeometry(size, size);
-            const baseMesh = new THREE.Mesh(baseGeo, mat);
-            baseMesh.rotation.x = -Math.PI / 2;
-            group.add(baseMesh);
-            baseMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeMat));
-
-            // 1. Front Hinge
-            const frontHinge = new THREE.Group();
-            frontHinge.position.set(0, 0, size / 2);
-            const frontMesh = new THREE.Mesh(baseGeo, mat);
-            frontMesh.position.set(0, 0, size / 2);
-            frontHinge.add(frontMesh);
-            frontMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeMat));
-            group.add(frontHinge);
-            hinges.push({ group: frontHinge, axis: 'x', dir: 1, maxAngle: Math.PI / 2 });
-
-            // 2. Back Hinge
-            const backHinge = new THREE.Group();
-            backHinge.position.set(0, 0, -size / 2);
-            const backMesh = new THREE.Mesh(baseGeo, mat);
-            backMesh.position.set(0, 0, -size / 2);
-            backHinge.add(backMesh);
-            backMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeMat));
-            group.add(backHinge);
-            hinges.push({ group: backHinge, axis: 'x', dir: -1, maxAngle: Math.PI / 2 });
-
-            // 3. Left Hinge
-            const leftHinge = new THREE.Group();
-            leftHinge.position.set(-size / 2, 0, 0);
-            const leftMesh = new THREE.Mesh(baseGeo, mat);
-            leftMesh.position.set(-size / 2, 0, 0);
-            leftHinge.add(leftMesh);
-            leftMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeMat));
-            group.add(leftHinge);
-            hinges.push({ group: leftHinge, axis: 'z', dir: 1, maxAngle: Math.PI / 2 });
-
-            // 4. Right Hinge
-            const rightHinge = new THREE.Group();
-            rightHinge.position.set(size / 2, 0, 0);
-            const rightMesh = new THREE.Mesh(baseGeo, mat);
-            rightMesh.position.set(size / 2, 0, 0);
-            rightHinge.add(rightMesh);
-            rightMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeMat));
-            group.add(rightHinge);
-            hinges.push({ group: rightHinge, axis: 'z', dir: -1, maxAngle: Math.PI / 2 });
-
-            // 5. Top Lid Hinge (Attached to Right Hinge)
-            const topHinge = new THREE.Group();
-            topHinge.position.set(size, 0, 0);
-            const topMesh = new THREE.Mesh(baseGeo, mat);
-            topMesh.position.set(size / 2, 0, 0);
-            topHinge.add(topMesh);
-            topMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeMat));
-            rightHinge.add(topHinge);
-            hinges.push({ group: topHinge, axis: 'z', dir: -1, maxAngle: Math.PI / 2 });
-        }
-
-        this._hingeReferences.set(tagId, hinges);
-
-        // Attach 3D floating formula labels directly to the folding net in AR space
-        const labels = this._create3DNetLabels(shape);
-        group.add(labels);
-
         return group;
-    }
-
-    // ------------------------------------------------------------------ //
-    //  3D Floating AR Formula Labels
-    // ------------------------------------------------------------------ //
-
-    _create3DNetLabels(shape) {
-        const group = new THREE.Group();
-        group.name = 'net-3d-formula-labels';
-
-        const euler = this._calculateEuler(shape);
-
-        const labels = [
-            { text: `📐 3D Net Folding (${shape.toUpperCase()})`, position: [0, 0.14, 0], color: '#60a5fa' },
-            { text: `Faces (F): ${euler.F}  |  Vertices (V): ${euler.V}  |  Edges (E): ${euler.E}`, position: [0, 0.10, 0], color: '#38bdf8' },
-            { text: `Euler's Law: F + V - E = 2  (${euler.F} + ${euler.V} - ${euler.E} = 2)`, position: [0, -0.08, 0], color: '#fbbf24' },
-            { text: 'Dynamic 3D Cardboard Folding Net', position: [0, -0.12, 0], color: '#f472b6' }
-        ];
-
-        for (const { text, position, color } of labels) {
-            const sprite = this._makeLabelSprite(text, color);
-            sprite.position.set(position[0], position[1], position[2]);
-            group.add(sprite);
-        }
-
-        return group;
-    }
-
-    _makeLabelSprite(text, color) {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        const fontSize = 34;
-        ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
-        const metrics = ctx.measureText(text);
-        const textWidth = metrics.width;
-        const padX = 16;
-        const padY = 8;
-        const w = Math.ceil(textWidth + padX * 2);
-        const h = Math.ceil(fontSize + padY * 2);
-
-        // 2x Super-sampling for high DPI text clarity
-        canvas.width = w * 2;
-        canvas.height = h * 2;
-        ctx.scale(2, 2);
-
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.roundRect(1, 1, w - 2, h - 2, 8);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = color;
-        ctx.fillText(text, w / 2, h / 2);
-
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-
-        const material = new THREE.SpriteMaterial({
-            map: texture,
-            transparent: true,
-            depthWrite: false,
-            depthTest: false,
-        });
-
-        const sprite = new THREE.Sprite(material);
-
-        // Preserve aspect ratio so text is un-squished
-        const aspect = w / h;
-        const scaleY = 0.024;
-        const scaleX = scaleY * aspect;
-        sprite.scale.set(scaleX, scaleY, 1);
-
-        return sprite;
     }
 
     // ------------------------------------------------------------------ //
@@ -356,10 +215,21 @@ export class Lesson {
     _renderUIContent() {
         if (!this._uiCardEl) return;
 
+        const currentShape = this._userSelectedShape || 'auto';
+
         this._uiCardEl.innerHTML = `
             <select class="net-ctrl-select" id="select-net-shape">
-                <option value="cube" ${this._currentShape === 'cube' ? 'selected' : ''}>Cube Net</option>
-                <option value="pyramid" ${this._currentShape === 'pyramid' ? 'selected' : ''}>Square Pyramid Net</option>
+                <option value="auto" ${currentShape === 'auto' ? 'selected' : ''}>⚡ Auto (Match Marker Tag)</option>
+                <option value="tetrahedron" ${currentShape === 'tetrahedron' ? 'selected' : ''}>Tetrahedron Net (4 Faces)</option>
+                <option value="cube" ${currentShape === 'cube' ? 'selected' : ''}>Cube Net (6 Faces)</option>
+                <option value="pyramid" ${currentShape === 'pyramid' ? 'selected' : ''}>Square Pyramid Net (5 Faces)</option>
+                <option value="cuboid" ${currentShape === 'cuboid' ? 'selected' : ''}>Cuboid Net (6 Faces)</option>
+                <option value="prism" ${currentShape === 'prism' ? 'selected' : ''}>Triangular Prism Net (5 Faces)</option>
+                <option value="octahedron" ${currentShape === 'octahedron' ? 'selected' : ''}>Octahedron Net (8 Faces)</option>
+                <option value="dodecahedron" ${currentShape === 'dodecahedron' ? 'selected' : ''}>Dodecahedron Net (12 Faces)</option>
+                <option value="icosahedron" ${currentShape === 'icosahedron' ? 'selected' : ''}>Icosahedron Net (20 Faces)</option>
+                <option value="cylinder" ${currentShape === 'cylinder' ? 'selected' : ''}>Cylinder Net (3 Faces)</option>
+                <option value="cone" ${currentShape === 'cone' ? 'selected' : ''}>Cone Net (2 Faces)</option>
             </select>
             <button class="net-ctrl-btn" id="btn-toggle-anim">${this._autoAnimate ? '⏸️ Pause Auto-Fold' : '▶️ Auto-Fold'}</button>
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -379,7 +249,7 @@ export class Lesson {
 
         if (selShape) {
             selShape.addEventListener('change', (e) => {
-                this._currentShape = e.target.value;
+                this._userSelectedShape = e.target.value === 'auto' ? null : e.target.value;
                 this._updateAllAnchors();
             });
         }
@@ -399,6 +269,9 @@ export class Lesson {
                 const txt = this._uiCardEl.querySelector('#txt-fold-val');
                 if (txt) txt.textContent = `${Math.round(this._foldProgress * 100)}%`;
                 this._updateHingeRotations(this._foldProgress);
+                if (this._context?.eventBus) {
+                    this._context.eventBus.emit('FOLD_PROGRESS_CHANGED', { progress: this._foldProgress });
+                }
             });
         }
     }
@@ -414,10 +287,12 @@ export class Lesson {
         if (!anchor) return;
         this._detachFromAnchor(tagId);
 
-        const netMesh = this._buildNetMesh(tagId, this._currentShape);
-        netMesh.scale.setScalar(1.5);
+        const shapeName = this._getShapeForTag(tagId);
+        const netMesh = this._buildNetMesh(tagId, shapeName);
+        netMesh.scale.setScalar(0.85);
         anchor.add(netMesh);
         this._activeAnchors.set(tagId, anchor);
+        this._formulaHUD.attachToAnchor(anchor, shapeName);
         this._updateHingeRotations(this._foldProgress);
     }
 
@@ -430,7 +305,16 @@ export class Lesson {
                 this._disposeObject(old);
             }
             this._activeAnchors.delete(tagId);
-            this._hingeReferences.delete(tagId);
+
+            const controller = this._activeControllers.get(tagId);
+            if (controller) {
+                controller.dispose();
+                this._activeControllers.delete(tagId);
+            }
+
+            if (this._activeAnchors.size === 0) {
+                this._formulaHUD?.detach();
+            }
         }
     }
 
@@ -438,6 +322,7 @@ export class Lesson {
         for (const tagId of Array.from(this._activeAnchors.keys())) {
             this._detachFromAnchor(tagId);
         }
+        this._formulaHUD?.detach();
     }
 
     _updateAllAnchors() {
@@ -449,24 +334,12 @@ export class Lesson {
     }
 
     _updateHingeRotations(progress) {
-        for (const hinges of this._hingeReferences.values()) {
-            if (!hinges) continue;
-            for (const item of hinges) {
-                const angle = item.maxAngle * progress * item.dir;
-                if (item.axis === 'x') {
-                    item.group.rotation.x = angle;
-                } else if (item.axis === 'z') {
-                    item.group.rotation.z = angle;
-                }
+        // progress: 0 = Flat Net (0%), 1 = Closed Solid (100%)
+        const p = Math.max(0, Math.min(1, progress));
+        for (const controller of this._activeControllers.values()) {
+            if (controller && typeof controller.setFoldProgress === 'function') {
+                controller.setFoldProgress(p);
             }
-        }
-    }
-
-    _calculateEuler(shape) {
-        switch (shape) {
-            case 'cube': return { F: 6, V: 8, E: 12 };
-            case 'pyramid': return { F: 5, V: 5, E: 8 };
-            default: return { F: 6, V: 8, E: 12 };
         }
     }
 
@@ -481,6 +354,9 @@ export class Lesson {
 
         const onRenderFrame = (data) => {
             if (!this._active) return;
+            if (this._formulaHUD && typeof this._formulaHUD.updateFrame === 'function') {
+                this._formulaHUD.updateFrame(this._context?.camera);
+            }
 
             if (this._autoAnimate) {
                 const dt = (data?.deltaTime || 16.6) / 1000;
@@ -496,13 +372,28 @@ export class Lesson {
             }
         };
 
+        const onGeometrySelected = ({ type, index, total }) => {
+            if (this._formulaHUD) {
+                this._formulaHUD.setSelectedElement(type, index, total);
+            }
+        };
+        const onGeometryDeselected = () => {
+            if (this._formulaHUD) {
+                this._formulaHUD.clearSelectedElement();
+            }
+        };
+
         bus.on('ANCHOR_CREATED', onAnchorCreated);
         bus.on('ANCHOR_REMOVED', onAnchorRemoved);
         bus.on('RENDER_FRAME', onRenderFrame);
+        bus.on('GEOMETRY_ELEMENT_SELECTED', onGeometrySelected);
+        bus.on('GEOMETRY_ELEMENT_DESELECTED', onGeometryDeselected);
 
         this._listeners.push({ evt: 'ANCHOR_CREATED', fn: onAnchorCreated });
         this._listeners.push({ evt: 'ANCHOR_REMOVED', fn: onAnchorRemoved });
         this._listeners.push({ evt: 'RENDER_FRAME', fn: onRenderFrame });
+        this._listeners.push({ evt: 'GEOMETRY_ELEMENT_SELECTED', fn: onGeometrySelected });
+        this._listeners.push({ evt: 'GEOMETRY_ELEMENT_DESELECTED', fn: onGeometryDeselected });
     }
 
     _unsubscribeEvents() {
@@ -513,7 +404,7 @@ export class Lesson {
     }
 
     _isSupportedTag(tagId) {
-        return [1, 2, 3, 4, 5, 0, 42, -1].includes(Number(tagId));
+        return [0, 1, 3, 4, 5, 6, 7, 8, 10, 11, 42, 99, -1].includes(Number(tagId));
     }
 
     _disposeObject(obj) {

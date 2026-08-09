@@ -95,7 +95,7 @@ export class AprilTagDetector {
             return;
         }
 
-        this._cameraParams = cameraParams;
+        console.log('[STAGE: Tracker Initialization] AprilTagDetector.initialize() called with params:', cameraParams);
 
         try {
             this._stateMgr.setState('loading', { reason: 'detector' });
@@ -108,8 +108,8 @@ export class AprilTagDetector {
             this._wrapper = new ApriltagWrapper();
             await this._wrapper.initialize('tag25h9');
 
-            // ── Set physical tag sizes for 10 test shape tags ──
-            const KNOWN_TAG_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 42, 99];
+            // ── Set physical tag sizes for all shape tags (0-20, 42, 99) ──
+            const KNOWN_TAG_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 42, 99];
             for (const tagId of KNOWN_TAG_IDS) {
                 this._wrapper.set_tag_size(tagId, 0.1); // 10cm physical tag
             }
@@ -454,17 +454,42 @@ export class AprilTagDetector {
             return;
         }
 
+        console.log('[STAGE: Marker Detection] Detected AprilTag count:', detections.length, 'IDs:', detections.map(d => d.id).join(', '));
+
         const currentFrameIds = new Set();
 
         for (const detection of detections) {
             const tagId = detection.id;
             currentFrameIds.add(tagId);
 
+            if (this._wrapper) {
+                this._wrapper.set_tag_size(tagId, 0.1);
+            }
+
+            if (tagId === 10) {
+                console.log('[APRILTAG RAW]', {
+                    tagId: detection.id,
+                    hamming: detection.hamming,
+                    decision_margin: detection.decision_margin,
+                    hasPose: !!detection.pose,
+                    pose: detection.pose ? { t: detection.pose.t, e: detection.pose.e } : null,
+                });
+            }
+
             const confidence = detection.pose
                 ? Math.exp(-detection.pose.e * 100)
                 : null;
 
             const normalizedPose = this._normalizePose(detection.pose);
+
+            if (tagId === 10) {
+                console.log('[APRILTAG NORMALIZED]', {
+                    tagId,
+                    translation: normalizedPose?.translation || null,
+                    rotation: normalizedPose?.rotation?.euler || null,
+                    success: !!normalizedPose,
+                });
+            }
 
             const corners = detection.corners;
             const center = detection.center;

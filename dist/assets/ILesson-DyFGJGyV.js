@@ -1,0 +1,1 @@
+async function e(e){throw Error(`Method 'init()' must be implemented by the lesson plugin.`)}function t(){throw Error(`Method 'cleanup()' must be implemented by the lesson plugin.`)}export{t as cleanup,e as init};

@@ -282,6 +282,7 @@ export class AnchorManager {
             }
         }
 
+        console.log(`[STAGE: scene.add()] Adding anchor Object3D ("${anchor.name}") to target parent:`, targetParent.type || 'Scene');
         targetParent.add(anchor);
 
         // Store the anchor record.
@@ -296,7 +297,14 @@ export class AnchorManager {
             this._anchors.set(tagId, { anchor, tagId, parentId, childTagIds: [] });
         }
 
-        console.log('[DIAG] AnchorManager: Emitting ANCHOR_CREATED for tag #' + tagId);
+        if (tagId === 10) {
+            console.log('[ANCHOR]', {
+                tagId: 10,
+                created: true,
+                position: anchor.position,
+                sceneHasAnchor: !!anchor.parent,
+            });
+        }
         this._eventBus.emit('ANCHOR_CREATED', { tagId, anchor, parentId, metadata });
 
         console.log(`[DIAG] AnchorManager: Anchor created for tag ${tagId}${parentId ? ` (child of ${parentId})` : ''}.`);
@@ -320,6 +328,8 @@ export class AnchorManager {
         const record = this._anchors.get(tagId);
         if (!record) return;
 
+        record.anchor.visible = true;
+
         const pose = trackedObject?.latestPose;
         if (!pose) return;
 
@@ -335,12 +345,9 @@ export class AnchorManager {
 
         // ── Rotation: use quaternion for drift-free, gimbal-lock-free orientation ──
         if (rotation.quaternion) {
-            // Convert from OpenCV (Y-down, Z-forward) to Three.js (Y-up, Z-backward)
-            // by negating Y and Z components — same effect as negating pitch/yaw in Euler.
             const q = rotation.quaternion;
             record.anchor.quaternion.set(q.x, -q.y, -q.z, q.w);
         } else {
-            // Fallback to Euler (convert pitch/yaw to Three.js OpenGL camera space)
             record.anchor.rotation.set(
                 -rotation.euler.x,
                 -rotation.euler.y,
@@ -352,9 +359,6 @@ export class AnchorManager {
         // Force immediate world-matrix recomputation — frame-for-frame tracking.
         record.anchor.updateMatrixWorld(true);
 
-        // ── Base model scale ──
-        // Three.js perspective projection handles Z-depth scaling automatically.
-        // A fixed 2.0x base scale ensures the cube visually covers the physical tag.
         record.anchor.scale.setScalar(2.0);
 
         this._eventBus.emit('ANCHOR_UPDATED', { tagId, anchor: record.anchor });
@@ -362,16 +366,16 @@ export class AnchorManager {
 
     /**
      * Handles OBJECT_LOST events.
-     *
-     * The anchor is intentionally NOT removed when a tag is temporarily
-     * lost.  This prevents 3D models from flickering in and out during
-     * brief detection gaps.  The anchor stays at its last known pose.
+     * Hides the anchor when the AprilTag marker is removed or no longer detected in frame.
      *
      * @param {{ tagId: number, trackedObject: Object, reason: string }} data
      * @private
      */
     _onObjectLost(data) {
-        // Intentionally no action — anchor stays at last known pose.
+        const record = this._anchors.get(data.tagId);
+        if (record && record.anchor) {
+            record.anchor.visible = false;
+        }
     }
 
     /**

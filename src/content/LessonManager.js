@@ -94,6 +94,21 @@ export class LessonManager {
     }
 
     /**
+     * Helper to query whether a specific AprilTag ID is owned by the currently active lesson.
+     *
+     * @param {number|string} tagId
+     * @returns {boolean}
+     */
+    isTagOwnedByActiveLesson(tagId) {
+        if (!this._currentLesson || !this._currentLesson.active || !this._currentLesson.instance) {
+            return false;
+        }
+        return typeof this._currentLesson.instance.isSupportedTag === 'function'
+            ? this._currentLesson.instance.isSupportedTag(tagId)
+            : false;
+    }
+
+    /**
      * Dynamically imports and loads a lesson plugin by ID.
      * Validates and initializes the plugin with the engine context.
      *
@@ -312,6 +327,7 @@ export class LessonManager {
     _registerDefaultLessons() {
         const defaults = [
             { id: 'cube', title: 'Cube Geometry & Volume', category: '3D Geometry', description: 'Explore 3D cube properties and volume formulas.' },
+            { id: 'tetrahedron', title: 'Tetrahedron Geometry & Net Folding', category: '3D Geometry', description: 'Explore regular 4-sided tetrahedron, 2D triangular net folding, volume (V = a³/(6√2)), and surface area (SA = √3 a²).' },
             { id: 'net_folding', title: '3D Net Folding & Unfolding', category: '3D Geometry', description: 'NCERT Activity: Interactive 3D folding nets for Cubes, Pyramids & Cylinders with Euler\'s Formula.' },
             { id: 'algebraic_identities', title: 'Algebraic Identities (a+b)² & (a+b)³', category: 'Algebra & Geometry', description: 'NCERT Activity: 3D AR block decomposition for algebraic expansions.' },
             { id: 'fraction_kits', title: 'Fraction Kits & Circle Cutouts', category: 'Fractions & Decimals', description: 'NCERT Activity: Visualizing physical fraction discs, sector angles & equivalent fractions.' },
@@ -351,6 +367,16 @@ export class LessonManager {
             ? () => instance.getMetadata()
             : () => (jsonMeta || this._availableLessons.get(id) || { id, title: `Lesson ${id}` });
 
+        const isSupportedTagFn = typeof instance.isSupportedTag === 'function'
+            ? (tagId) => instance.isSupportedTag(tagId)
+            : typeof instance._isSupportedTag === 'function'
+                ? (tagId) => instance._isSupportedTag(tagId)
+                : (tagId) => {
+                    const meta = getMeta();
+                    const supported = meta?.supportedMarkerIds || [1, -1];
+                    return supported.includes(Number(tagId));
+                };
+
         const initFn = typeof instance.initialize === 'function'
             ? (ctx) => instance.initialize(ctx)
             : typeof instance.init === 'function'
@@ -373,14 +399,20 @@ export class LessonManager {
                 ? () => instance.cleanup()
                 : () => {};
 
+        const updateHingesFn = typeof instance._updateHingeRotations === 'function'
+            ? (progress) => instance._updateHingeRotations(progress)
+            : undefined;
+
         return {
             id,
             rawInstance: instance,
             getMetadata: getMeta,
+            isSupportedTag: isSupportedTagFn,
             initialize: initFn,
             activate: actFn,
             deactivate: deactFn,
             dispose: dispFn,
+            _updateHingeRotations: updateHingesFn,
         };
     }
 }

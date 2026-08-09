@@ -5,7 +5,7 @@ const defaultLessonConfig = {
     title: "Symmetry & Reflection (NCERT Activity)",
     category: "Geometry & Patterns",
     description: "AR visualization of 2D line symmetry, 3D reflection planes, mirror images, and order of rotational symmetry (Square, Hexagon, Circle).",
-    supportedMarkerIds: [1, 2, 3, 4, 5, -1],
+    supportedMarkerIds: [1, 6, 7, 8, 9, -1],
     defaultDimensions: { size: 0.1 }
 };
 
@@ -47,14 +47,6 @@ export class Lesson {
                 await this._attachToAnchor(record.tagId, record.anchor);
             }
         }
-
-        if (this._activeAnchors.size === 0 && this._context?.scene) {
-            const fallbackGroup = new THREE.Group();
-            fallbackGroup.name = 'symmetry-fallback-anchor';
-            fallbackGroup.position.set(0, 0, -0.3);
-            this._context.scene.add(fallbackGroup);
-            this._attachToAnchor(-1, fallbackGroup);
-        }
     }
 
     async deactivate() {
@@ -64,12 +56,6 @@ export class Lesson {
         this._unmountUI();
         this._unsubscribeEvents();
         this._detachFromAllAnchors();
-
-        const fallback = this._context?.scene?.getObjectByName('symmetry-fallback-anchor');
-        if (fallback) {
-            this._context.scene.remove(fallback);
-            this._disposeObject(fallback);
-        }
 
         this._active = false;
     }
@@ -320,7 +306,7 @@ export class Lesson {
         this._listeners = [];
     }
 
-    _isSupportedTag(tagId) { return [1, 2, 3, 4, 5, -1].includes(Number(tagId)); }
+    _isSupportedTag(tagId) { return [1, 6, 7, 8, 9, -1].includes(Number(tagId)); }
 
     _disposeObject(obj) {
         if (!obj) return;

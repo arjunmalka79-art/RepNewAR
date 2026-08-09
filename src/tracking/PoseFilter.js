@@ -57,9 +57,20 @@ export class PoseFilter {
     }
 
     filter(tagId, rawPose) {
+        if (tagId === 10) {
+            console.log('[POSE FILTER]', {
+                tagId: 10,
+                inputValid: !!(rawPose && rawPose.translation && rawPose.rotation),
+                hasTranslation: !!rawPose?.translation,
+                hasRotation: !!rawPose?.rotation,
+            });
+        }
+
         if (!rawPose || !rawPose.translation || !rawPose.rotation) {
             return null;
         }
+
+        console.log(`[STAGE: Pose Estimation] Filtered pose for Tag #${tagId}:`, rawPose.translation);
 
         if (!this._filterStates.has(tagId)) {
             this._filterStates.set(tagId, {
@@ -131,10 +142,22 @@ export class PoseFilter {
         this._eventBus.off('TAG_LOST', this._onTagLost);
     }
 
+    _emitFiltered(tagId, pose, smoothed = true) {
+        if (!this._eventBus) return;
+        this._eventBus.emit('POSE_FILTERED', {
+            tagId,
+            pose,
+            confidence: pose.confidence ?? 1.0,
+            smoothed,
+            isInverted: pose.isInverted ?? false,
+        });
+    }
+
     _bindTagEvents() {
         this._diagCounter = 0;
 
         this._onTagDetected = (data) => {
+            console.log('[POSE] tagId =', data.tagId);
             this._diagCounter++;
             if (this._diagCounter % 60 === 0) {
                 console.log('[DIAG] PoseFilter: RECEIVED TAG_DETECTED for tag #' + data.tagId + ' (event #' + this._diagCounter + ')');

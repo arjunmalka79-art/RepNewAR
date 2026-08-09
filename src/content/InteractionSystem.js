@@ -69,6 +69,21 @@ export class InteractionSystem {
         this._selectedTarget = null; // { tagId, anchor, object }
         this._domElement = null;
 
+        // Geometry Element Selection & Highlighting (Vertex, Edge, Face)
+        this._selectedGeometryElement = null; // { object, originalMaterial, originalScale, type, index }
+        this._highlightVertexMaterial = new THREE.MeshBasicMaterial({ color: 0xffd700, depthWrite: false });
+        this._highlightEdgeMaterial = new THREE.LineBasicMaterial({ color: 0xffd700, linewidth: 4, transparent: true, opacity: 1.0 });
+        this._highlightFaceMaterial = new THREE.MeshPhysicalMaterial({
+            color: 0xf59e0b,
+            transparent: true,
+            opacity: 0.85,
+            metalness: 0.2,
+            roughness: 0.2,
+            clearcoat: 0.5,
+            side: THREE.DoubleSide,
+            depthWrite: false
+        });
+
         // Bound DOM Event Handlers for Clean Teardown
         this._onPointerMoveBound = this._onPointerMove.bind(this);
         this._onPointerDownBound = this._onPointerDown.bind(this);
@@ -101,6 +116,8 @@ export class InteractionSystem {
 
         if (typeof THREE !== 'undefined') {
             this._raycaster = new THREE.Raycaster();
+            this._raycaster.params.Line = { threshold: 0.008 };
+            this._raycaster.params.Points = { threshold: 0.012 };
         }
 
         this._subscribeEvents();
@@ -401,6 +418,7 @@ export class InteractionSystem {
                     point: hit.point,
                     distance: hit.distance,
                     isHovered: true,
+                    intersects: intersects,
                 };
 
                 if (!this._hoveredTarget || this._hoveredTarget.tagId !== hitAnchorRecord.tagId) {
@@ -410,6 +428,11 @@ export class InteractionSystem {
                     this._hoveredTarget = hoverData;
                     this._emit('OBJECT_HOVER', hoverData);
                     this._triggerCustomHandler('hover', hoverData);
+                } else {
+                    this._hoveredTarget.object = hit.object;
+                    this._hoveredTarget.point = hit.point;
+                    this._hoveredTarget.distance = hit.distance;
+                    this._hoveredTarget.intersects = intersects;
                 }
             }
         } else {
@@ -557,6 +580,7 @@ export class InteractionSystem {
     _onPointerDown(e) {
         if (!this._enabled) return;
         this._onPointerMove(e);
+        this._processRaycasting();
 
         if (this._hoveredTarget) {
             this._selectedTarget = { ...this._hoveredTarget };
@@ -566,6 +590,10 @@ export class InteractionSystem {
                 object: this._selectedTarget.object,
             });
             this._triggerCustomHandler('select', this._selectedTarget);
+            this._handleGeometryClick(this._hoveredTarget);
+        } else {
+            // Clicked empty space: deselect geometry element
+            this.deselectGeometryElement();
         }
     }
 
@@ -586,6 +614,198 @@ export class InteractionSystem {
 
             this._emit('OBJECT_CLICKED', clickData);
             this._triggerCustomHandler('click', clickData);
+        }
+    }
+
+    /**
+     * Reusable Geometry Selection & Highlighting (Vertex, Edge, Face).
+     * Priority: 1. Vertex -> 2. Edge -> 3. Face
+     *
+     * @param {Object} hit
+     */
+    _handleGeometryClick(hit) {
+        if (!hit || !hit.object) return;
+
+        const anchorRecord = this._findAnchorForObject(hit.object);
+        const anchor = anchorRecord?.anchor || hit.anchor;
+
+        let bestTarget = hit.object;
+        let bestType = hit.object.userData?.elementType || 'face';
+        let bestIndex = hit.object.userData?.elementIndex || 1;
+        let bestTotal = 6;
+
+        if (anchor) {
+            let totalVertices = 0;
+            let totalEdges = 0;
+            let totalFaces = 0;
+            const allVertices = [];
+            const allEdges = [];
+
+            anchor.traverse((child) => {
+                if (child.userData?.elementType === 'vertex') {
+                    totalVertices++;
+                    allVertices.push(child);
+                } else if (child.userData?.elementType === 'edge') {
+                    totalEdges++;
+                    allEdges.push(child);
+                } else if (child.userData?.elementType === 'face') {
+                    totalFaces++;
+                }
+            });
+
+            // Re-intersect all children of anchor to get full raycast intersections
+            let intersects = hit.intersects;
+            if ((!intersects || intersects.length === 0) && this._raycaster && this._context?.camera) {
+                intersects = this._raycaster.intersectObjects([anchor], true);
+            }
+
+            if (intersects && intersects.length > 0) {
+                // Priority 1: Vertex (direct raycast hit on a vertex sphere or proximity to any vertex sphere)
+                let selectedVertex = null;
+                const directVertex = intersects.find(h => h.object.userData?.elementType === 'vertex');
+                if (directVertex) {
+                    selectedVertex = directVertex.object;
+                } else {
+                    let minVertDist = 0.025; // 2.5cm world threshold
+                    for (const h of intersects) {
+                        if (h.point) {
+                            for (const v of allVertices) {
+                                const wp = new THREE.Vector3();
+                                v.getWorldPosition(wp);
+                                const d = wp.distanceTo(h.point);
+                                if (d < minVertDist) {
+                                    minVertDist = d;
+                                    selectedVertex = v;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (selectedVertex) {
+                    bestTarget = selectedVertex;
+                    bestType = 'vertex';
+                    bestIndex = selectedVertex.userData?.elementIndex || 1;
+                    bestTotal = totalVertices || 8;
+                } else {
+                    // Priority 2: Edge (direct wireframe line hit or line segment proximity)
+                    let selectedEdge = null;
+                    const directEdge = intersects.find(h =>
+                        h.object.userData?.elementType === 'edge' ||
+                        h.object.isLineSegments ||
+                        h.object.isLine
+                    );
+                    if (directEdge) {
+                        selectedEdge = directEdge.object;
+                    } else {
+                        let minEdgeDist = 0.016; // 1.6cm threshold
+                        for (const h of intersects) {
+                            if (h.point) {
+                                for (const ed of allEdges) {
+                                    const wp = new THREE.Vector3();
+                                    ed.getWorldPosition(wp);
+                                    const d = wp.distanceTo(h.point);
+                                    if (d < minEdgeDist) {
+                                        minEdgeDist = d;
+                                        selectedEdge = ed;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedEdge) {
+                        bestTarget = selectedEdge;
+                        bestType = 'edge';
+                        bestIndex = selectedEdge.userData?.elementIndex || 1;
+                        bestTotal = totalEdges || 12;
+                    } else {
+                        // Priority 3: Face
+                        const directFace = intersects.find(h =>
+                            h.object.userData?.elementType === 'face' ||
+                            (h.object.isMesh && h.object.geometry?.type?.includes('Plane'))
+                        );
+                        if (directFace) {
+                            bestTarget = directFace.object;
+                            bestType = 'face';
+                            bestIndex = directFace.object.userData?.elementIndex || 1;
+                            bestTotal = totalFaces || 6;
+                        } else {
+                            bestTotal = bestType === 'vertex' ? totalVertices : (bestType === 'edge' ? totalEdges : totalFaces);
+                        }
+                    }
+                }
+            } else {
+                bestTotal = bestType === 'vertex' ? totalVertices : (bestType === 'edge' ? totalEdges : totalFaces);
+            }
+        }
+
+        // Toggle / Deselect if clicking the same object
+        if (this._selectedGeometryElement && this._selectedGeometryElement.object === bestTarget) {
+            this.deselectGeometryElement();
+            return;
+        }
+
+        // Deselect previous selection if switching
+        if (this._selectedGeometryElement) {
+            this._restoreGeometryElement(this._selectedGeometryElement);
+            this._selectedGeometryElement = null;
+        }
+
+        // Save original material & scale
+        const originalMaterial = bestTarget.userData.originalMaterial || bestTarget.material;
+        const originalScale = bestTarget.scale.clone();
+
+        // Apply visual highlight without moving position or changing geometry
+        if (bestType === 'vertex') {
+            bestTarget.material = this._highlightVertexMaterial;
+            bestTarget.scale.set(1.8, 1.8, 1.8);
+        } else if (bestType === 'edge') {
+            bestTarget.material = this._highlightEdgeMaterial;
+        } else {
+            bestTarget.material = this._highlightFaceMaterial;
+        }
+
+        const formattedType = bestType.charAt(0).toUpperCase() + bestType.slice(1);
+        this._selectedGeometryElement = {
+            object: bestTarget,
+            originalMaterial,
+            originalScale,
+            type: formattedType,
+            index: bestIndex,
+            total: bestTotal
+        };
+
+        this._emit('GEOMETRY_ELEMENT_SELECTED', {
+            type: formattedType,
+            index: bestIndex,
+            total: bestTotal,
+            object: bestTarget
+        });
+    }
+
+    /**
+     * Clears any active geometry selection and restores original materials.
+     */
+    deselectGeometryElement() {
+        if (this._selectedGeometryElement) {
+            this._restoreGeometryElement(this._selectedGeometryElement);
+            this._selectedGeometryElement = null;
+            this._emit('GEOMETRY_ELEMENT_DESELECTED', {});
+        }
+    }
+
+    /**
+     * Restores an object's original material and scale.
+     * @private
+     */
+    _restoreGeometryElement(record) {
+        if (!record || !record.object) return;
+        if (record.originalMaterial) {
+            record.object.material = record.originalMaterial;
+        }
+        if (record.originalScale) {
+            record.object.scale.copy(record.originalScale);
         }
     }
 
